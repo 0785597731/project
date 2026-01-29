@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Restaurant Management</title>
+    <style>
+      /* Basic reset */
+      html,body,#root{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+      body{background:#0b1020;color:#fff}
+      .app{display:flex;flex-direction:column;height:100%}
+      header{display:flex;align-items:center;justify-content:space-between;padding:12px 20px;background:linear-gradient(90deg,#111827, #0b1220)}
+      nav a{color:#cbd5e1;margin-right:12px;text-decoration:none}
+      .container{padding:20px;flex:1;overflow:auto}
+      .card{background:rgba(255,255,255,0.04);padding:16px;border-radius:8px;margin-bottom:12px}
+      button{background:#ef4444;border:none;color:white;padding:8px 12px;border-radius:6px;cursor:pointer}
+      input,select{padding:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);background:transparent;color:inherit}
+      .flex{display:flex;gap:12px}
+      /* Welcome overlay */
+      .welcome-overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:30}
+      .welcome-card{position:relative;z-index:40;background:rgba(0,0,0,0.5);padding:36px 48px;border-radius:12px;text-align:center;backdrop-filter: blur(4px);box-shadow:0 8px 30px rgba(0,0,0,0.6)}
+      .welcome-card h1{font-size:3rem;margin:0 0 8px}
+      .welcome-card small{display:block;color:#cbd5e1;margin-bottom:12px}
+      .welcome-social{display:flex;gap:12px;justify-content:center;margin-top:8px}
+      .welcome-social a{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:10px;background:rgba(255,255,255,0.03);text-decoration:none;color:inherit;border:1px solid rgba(255,255,255,0.03);transition:transform .12s ease, background .12s}
+      .welcome-social a:hover{transform:translateY(-3px);background:rgba(255,255,255,0.06)}
+      .welcome-social svg{width:22px;height:22px}
+      .hidden{display:none}
+      /* Simple responsive */
+      @media (max-width:640px){.welcome-card h1{font-size:2rem;padding:0 6px}.flex{flex-direction:column}}
+      /* fireworks canvas sits behind overlay but above page */
+      canvas.fireworks{position:fixed;inset:0;z-index:35;pointer-events:none}
+      /* manager card shown after fireworks */
+      .manager-card{position:relative;z-index:40;background:rgba(10,12,20,0.65);padding:28px 36px;border-radius:12px;text-align:center;backdrop-filter: blur(4px);box-shadow:0 8px 30px rgba(0,0,0,0.6)}
+      .manager-card img{width:140px;height:140px;border-radius:50%;object-fit:cover;margin-bottom:12px;border:4px solid rgba(255,255,255,0.08)}
+
+      /* president badge shown when user scrolls down */
+      .president-badge{position:fixed;left:20px;bottom:20px;background:rgba(255,255,255,0.06);padding:10px 14px;border-radius:8px;backdrop-filter:blur(4px);border:1px solid rgba(255,255,255,0.06);box-shadow:0 6px 18px rgba(0,0,0,0.5);cursor:pointer;transition:transform .18s,opacity .18s;z-index:50}
+      .president-badge strong{font-size:1rem}
+      .president-badge:hover{transform:translateY(-3px)}
+
+      /* Employees table */
+      table.employees{width:100%;border-collapse:collapse;margin-top:8px}
+      table.employees th,table.employees td{padding:8px;border-bottom:1px solid rgba(255,255,255,0.04);text-align:left}
+      table.employees th{color:#9ca3af;font-weight:600}
+
+      /* Foods table */
+      table.foods{width:100%;border-collapse:collapse;margin-top:8px}
+      table.foods th,table.foods td{padding:8px;border-bottom:1px solid rgba(255,255,255,0.04);text-align:left}
+      table.foods th{color:#9ca3af;font-weight:600}
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <!-- React + ReactDOM + Babel (for quick local dev using JSX) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel">
+      const {useState,useEffect,useRef} = React;
+
+      /* Fireworks engine (lightweight) */
+      function Fireworks({running}){
+        const canvasRef = useRef(null);
+        useEffect(()=>{
+          const canvas = canvasRef.current;
+          const ctx = canvas.getContext('2d');
+          let w = canvas.width = innerWidth;
+          let h = canvas.height = innerHeight;
+          let raf;
+          let particles = [];
+
+          function resize(){w = canvas.width = innerWidth; h = canvas.height = innerHeight}
+          window.addEventListener('resize',resize);
+
+          function rand(min,max){return Math.random()*(max-min)+min}
+
+          class Particle{
+            constructor(x,y,color,vel,life){this.x=x;this.y=y;this.color=color;this.vel=vel;this.life=life;this.age=0}
+            step(){this.x+=this.vel.x; this.y+=this.vel.y; this.vel.y+=0.03; this.age++;}
+            draw(ctx){ctx.beginPath();ctx.fillStyle=this.color;ctx.globalCompositeOperation='lighter';ctx.arc(this.x,this.y,Math.max(0,3- this.age*0.02),0,Math.PI*2);ctx.fill();}
+          }
+
+          function explode(x,y){
+            const hue = Math.floor(rand(0,360));
+            for(let i=0;i<60;i++){
+              const a = rand(0,Math.PI*2);
+              const s = rand(1,6);
+              const vx = Math.cos(a)*s;
+              const vy = Math.sin(a)*s;
+              const color = `hsl(${hue} ${Math.floor(rand(60,100))}% ${Math.floor(rand(50,70))}% )`;
+              particles.push(new Particle(x,y,color,{x:vx,y:vy},rand(40,80)));
+            }
+          }
+
+          // launch generator
+          let launchTimer=0;
+          function frame(){
+            ctx.clearRect(0,0,w,h);
+            if(running){
+              launchTimer++;
+              if(launchTimer%8===0){
+                const sx = rand(100,w-100);
+                const sy = rand(50,h/2);
+                explode(sx,sy);
+              }
+            }
+            for(let i=particles.length-1;i>=0;i--){
+              const p = particles[i]; p.step(); p.draw(ctx);
+              if(p.age>p.life) particles.splice(i,1);
+            }
+            raf = requestAnimationFrame(frame);
+          }
+          frame();
+          return ()=>{cancelAnimationFrame(raf); window.removeEventListener('resize',resize)};
+        },[running]);
+
+        return <canvas className="fireworks" ref={canvasRef}></canvas>
+      }
+
+      /* Simple Menu CRUD stored in localStorage */
+      function useLocalStorage(key, initial){
+        const [state,setState] = useState(()=>{
+          try{const s=localStorage.getItem(key);return s?JSON.parse(s):initial}catch(e){return initial}
+        });
+        useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(state))}catch(e){}},[key,state]);
+        return [state,setState];
+      }
+
+      function Menu(){
+        const [items,setItems] = useLocalStorage('menu',[
+          {id:1,name:'Samosa',price:20.0},
+          {id:2,name:'Paneer Tikka',price:26.0},
+          {id:3,name:'Butter Chicken',price:40.0},
+          {id:4,name:'Chicken Tikka Masala',price:42.0},
+          {id:5,name:'Chicken Biryani',price:30.0},
+          {id:6,name:'Vegetable Biryani',price:28.0},
+          {id:7,name:'Palak Paneer',price:32.0},
+          {id:8,name:'Chole Bhature',price:24.0},
+          {id:9,name:'Aloo Gobi',price:22.0},
+          {id:10,name:'Masala Dosa',price:24.0},
+          {id:11,name:'Idli Sambhar',price:20.0},
+          {id:12,name:'Rogan Josh',price:50.0},
+          {id:13,name:'Tandoori Chicken',price:45.0},
+          {id:14,name:'Garlic Naan',price:20.0},
+          {id:15,name:'Raita',price:20.0},
+          {id:16,name:'Dal Makhani',price:30.0},
+          {id:17,name:'Fish Curry',price:60.0},
+          {id:18,name:'Prawn Curry',price:70.0},
+          {id:19,name:'Vegetable Korma',price:28.0},
+          {id:20,name:'Malai Kofta',price:34.0}
+        ]);
+        const [orders,setOrders] = useLocalStorage('orders',[]);
+        const [name,setName] = useState(''); const [price,setPrice] = useState('');
+        const [justAdded,setJustAdded] = useState(null);
+        function add(){if(!name||!price) return; setItems(s=>[...s,{id:Date.now(),name,price:parseFloat(price)}]); setName(''); setPrice('');}
+        function remove(id){setItems(s=>s.filter(x=>x.id!==id))}
+        function orderDish(item){
+          const order = { id:Date.now(), note: item.name, status:'pending', price: item.price };
+          setOrders(s=>[order,...s]);
+          setJustAdded(item.id);
+          setTimeout(()=>setJustAdded(null),2000);
+        }
+        return (
+          <div>
+            <div className="card">
+              <h3>Menu items</h3>
+              <div className="flex" style={{marginTop:8}}>
+                <input placeholder="Dish name" value={name} onChange={e=>setName(e.target.value)} />
+                <input placeholder="Price" value={price} onChange={e=>setPrice(e.target.value)} />
+                <button onClick={add}>Add</button>
+              </div>
+            </div>
+            {items.map(it=> (
+              <div key={it.id} className="card flex" style={{alignItems:'center',justifyContent:'space-between'}}>
+                <div><strong>{it.name}</strong><div style={{color:'#9ca3af'}}>${it.price.toFixed(2)}</div></div>
+                <div style={{display:'flex',alignItems:'center'}}>
+                  <button onClick={()=>orderDish(it)} style={{background:'#10b981',marginRight:8}}>Order</button>
+                  <button onClick={()=>remove(it.id)} style={{background:'#ef4444'}}>Delete</button>
+                  {justAdded===it.id && <span style={{marginLeft:10,color:'#10b981'}}>Added!</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      }
+
+      function Orders(){
+        const [orders,setOrders] = useLocalStorage('orders',[]);
+        const [note,setNote]=useState('');
+        function add(){if(!note) return; setOrders(s=>[{id:Date.now(),note,status:'pending'},...s]); setNote('');}
+        function complete(id){setOrders(s=>s.map(o=>o.id===id?{...o,status:'done'}:o))}
+        return (
+          <div>
+            <div className="card"><h3>New Order</h3><div className="flex"><input placeholder="Order details" value={note} onChange={e=>setNote(e.target.value)} /><button onClick={add}>Place</button></div></div>
+            {orders.map(o=> <div key={o.id} className="card flex" style={{alignItems:'center',justifyContent:'space-between'}}>
+              <div><strong>{o.note}</strong><div style={{color:'#9ca3af'}}>Status: {o.status}</div></div>
+              <div>{o.status!=='done' && <button onClick={()=>complete(o.id)}>Complete</button>}</div>
+            </div>)}
+          </div>
+        )
+      }
+
+      function Reservations(){
+        const [res,setRes]=useLocalStorage('res',[]);
+        const [name,setName] = useState(''); const [people,setPeople]=useState(2);
+        function add(){if(!name) return; setRes(s=>[{id:Date.now(),name,people},...s]); setName(''); setPeople(2)}
+        function cancel(id){setRes(s=>s.filter(x=>x.id!==id))}
+        return (
+          <div>
+            <div className="card"><h3>Make reservation</h3><div className="flex"><input placeholder="Name" value={name} onChange={e=>setName(e.target.value)} /><input type="number" min={1} value={people} onChange={e=>setPeople(Number(e.target.value))} /><button onClick={add}>Reserve</button></div></div>
+            {res.map(r=> <div key={r.id} className="card flex" style={{alignItems:'center',justifyContent:'space-between'}}>
+              <div><strong>{r.name}</strong><div style={{color:'#9ca3af'}}>for {r.people} people</div></div>
+              <div><button style={{background:'#c026d3'}} onClick={()=>cancel(r.id)}>Cancel</button></div>
+            </div>)}
+          </div>
+        )
+      }
+
+      function Employees(){
+        // create 43 default employees
+        const defaultEmployees = Array.from({length:43}, (_,i)=>({
+          id: i+1,
+          name: `Employee ${i+1}`,
+          role: (i%7===0)?'Manager':(i%5===0)?'Chef':(i%3===0)?'Waiter':'Staff',
+          present: 'no'
+        }));
+
+        const [employees,setEmployees] = useLocalStorage('employees', defaultEmployees);
+        const [lastMarkAll, setLastMarkAll] = useState(null); // 'yes' | 'no' | null
+        const [noWorkMsgVisible, setNoWorkMsgVisible] = useState(false);
+
+        // ensure the list has 43 entries when opening (resets if different)
+        useEffect(()=>{
+          if(!employees || employees.length!==43){ setEmployees(defaultEmployees); }
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+        },[]);
+
+        // Foods list: 34 entries starting at $3.50, with availability 'yes' or 'no'
+        const defaultFoods = Array.from({length:34}, (_,i)=>({ id: i+1, name: `Food ${i+1}`, price: (3.5 + i*0.5).toFixed(2), available: 'yes' }));
+        const [foods,setFoods] = useLocalStorage('foods', defaultFoods);
+        useEffect(()=>{ if(!foods || foods.length!==34){ setFoods(defaultFoods); } // eslint-disable-next-line react-hooks/exhaustive-deps
+        },[]);
+
+        function setFoodAvailability(id, value){
+          setFoods(s=>s.map(fd=> fd.id===id ? {...fd, available: value} : fd));
+        }
+
+        function setPresent(id, value){
+          setEmployees(s=>s.map(emp=> emp.id===id ? {...emp, present: value} : emp));
+        }
+
+        // compute availability counts
+        const availableCount = foods ? foods.filter(f=>f.available==='yes').length : 0;
+        const notAvailableCount = (foods ? foods.length : 0) - availableCount;
+
+        // Deductions per employee (stored in localStorage)
+        const defaultDeductions = employees.map(emp=>({ id: emp.id, amount: 0 }));
+        const [deductions, setDeductions] = useLocalStorage('deductions', defaultDeductions);
+        useEffect(()=>{ if(!deductions || deductions.length!==employees.length){ setDeductions(defaultDeductions); } // eslint-disable-next-line react-hooks/exhaustive-deps
+        },[employees]);
+
+        function setDeduction(id, amt){
+          const value = parseFloat(amt);
+          setDeductions(s=>s.map(d=> d.id===id ? {...d, amount: isNaN(value) ? 0 : value } : d));
+        }
+
+        const totalPotentialCut = (deductions || []).reduce((acc,d)=>{
+          const emp = employees.find(e=>e.id===d.id);
+          return acc + ((emp && emp.present==='no') ? (parseFloat(d.amount)||0) : 0);
+        },0);
+
+        return (
+          <div>
+            <div className="card">
+              <h3 style={{textTransform:'uppercase'}}>Employees</h3>
+              <div style={{marginTop:8, display:'flex', gap:8}}>
+                <button style={{background: lastMarkAll==='yes' ? '#10b981' : '#ef4444', color:'#fff'}} onClick={()=>{ setEmployees(s=>s.map(emp=>({...emp, present:'yes'}))); setLastMarkAll('yes'); setNoWorkMsgVisible(false); }}>Mark All Yes</button>
+                <button style={{background: lastMarkAll==='no' ? '#ef4444' : undefined, color: lastMarkAll==='no' ? '#fff' : undefined}} onClick={()=>{ setEmployees(s=>s.map(emp=>({...emp, present:'no'}))); setLastMarkAll('no'); setNoWorkMsgVisible(true); setTimeout(()=>setNoWorkMsgVisible(false),4000); }}>Mark All No</button>
+              </div>
+              {noWorkMsgVisible && <div style={{marginTop:8, padding:8, borderRadius:6, background:'rgba(239,68,68,0.12)', color:'#fecaca'}}>There is no work today</div>}
+            </div>
+
+            <div className="card">
+              <table className="employees" role="table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Name</th>
+                    <th>Role</th>
+                    <th>Present</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {employees.map(emp=> (
+                    <tr key={emp.id}>
+                      <td>{emp.id}</td>
+                      <td>{emp.name}</td>
+                      <td style={{color:'#9ca3af'}}>{emp.role}</td>
+                      <td>
+                        <select value={emp.present||'no'} onChange={e=>setPresent(emp.id, e.target.value)}>
+                          <option value="yes">yes</option>
+                          <option value="no">no</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="card">
+              <h3 style={{textTransform:'uppercase'}}>Deductions</h3>
+              <div style={{color:'#9ca3af', marginTop:6}}>Total potential cut: <strong style={{color:'#ef4444'}}>${totalPotentialCut.toFixed(2)}</strong></div>
+              <div style={{marginTop:8, overflowX:'auto'}}>
+                <table className="employees" role="table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Name</th>
+                      <th>Deduction if absent ($)</th>
+                      <th>Will be cut</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {employees.map(emp=>{
+                      const d = (deductions||[]).find(x=>x.id===emp.id) || {amount:0};
+                      return (
+                        <tr key={emp.id}>
+                          <td>{emp.id}</td>
+                          <td>{emp.name}</td>
+                          <td>
+                            <input type="number" min="0" step="0.01" value={d.amount} onChange={e=>setDeduction(emp.id, e.target.value)} style={{width:120,padding:6,borderRadius:6,border:'1px solid rgba(255,255,255,0.06)',background:'transparent',color:'inherit'}} />
+                          </td>
+                          <td style={{color: emp.present==='no' ? '#ef4444' : '#9ca3af'}}>${emp.present==='no' ? (parseFloat(d.amount)||0).toFixed(2) : '0.00'}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="card">
+              <h3 style={{textTransform:'uppercase', color:'#facc15', display:'flex', alignItems:'center', gap:8}}>FOOD <span aria-hidden="true" style={{marginLeft:6,fontSize:18,lineHeight:1}}>🍽️</span></h3>
+              <div style={{color:'#9ca3af', marginTop:6}}>Available: <strong style={{color:'#10b981'}}>{availableCount}</strong> • Not available: <strong style={{color:'#ef4444'}}>{notAvailableCount}</strong></div>
+              <div style={{marginTop:8, display:'flex', gap:8}}>
+                <button style={{background:'#10b981'}} onClick={()=>setFoods(s=>s.map(f=>({...f, available:'yes'})))}>Mark All Available</button>
+              </div>
+              <table className="foods" role="table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Name</th>
+                    <th>Price</th>
+                    <th>Available</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {foods.map(f=> (
+                    <tr key={f.id}>
+                      <td>{f.id}</td>
+                      <td>{f.name}</td>
+                      <td style={{color:'#9ca3af'}}>${f.price}</td>
+                      <td>
+                        <select value={f.available||'no'} onChange={e=>setFoodAvailability(f.id, e.target.value)}>
+                          <option value="yes">yes</option>
+                          <option value="no">no</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      }
+
+      function App(){
+        const [view,setView] = useState('dashboard');
+        const [showWelcome,setShowWelcome] = useState(true);
+        // stop fireworks a few seconds after welcome hidden
+        const [fireworksRunning,setFireworksRunning] = useState(true);
+        const [showManager,setShowManager] = useState(false);}
+
+        // Wait for user to click Enter; do not auto-hide the welcome overlay
+
+        // show manager card shortly after fireworks stop
+        useEffect(()=>{
+          let t;
+          if(!fireworksRunning){
+            t = setTimeout(()=>setShowManager(true),500);
+          }
+          return ()=>clearTimeout(t);
+        },[fireworksRunning]);
+
+        const managerImg = 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80';
+
+        // show president name when user scrolls mouse down
+        const [showPresident,setShowPresident] = useState(false);
+        const presidentTimerRef = useRef(null);
+        useEffect(()=>{
+          function onWheel(e){
+            if(e.deltaY>0){
+              setShowPresident(true);
+              if(presidentTimerRef.current) clearTimeout(presidentTimerRef.current);
+              presidentTimerRef.current = setTimeout(()=>setShowPresident(false),4000);
+            }
+          }
+          window.addEventListener('wheel', onWheel, {passive:true});
+          return ()=>{window.removeEventListener('wheel', onWheel); if(presidentTimerRef.current) clearTimeout(presidentTimerRef.current)};
+        },[]);
+
+        return (
+          <div className="app">
+            <header>
+              <div style={{display:'flex',alignItems:'center',gap:12}}>
+                <h2 style={{margin:0}}>🍽️ Restaurant Manager</h2>
+                <nav>
+                  <a href="#" onClick={(e)=>{e.preventDefault();setView('dashboard')}}>Dashboard</a>
+                  <a href="#" onClick={(e)=>{e.preventDefault();setView('menu')}}>Menu</a>
+                  <a href="#" onClick={(e)=>{e.preventDefault();setView('orders')}}>Orders</a>
+                  <a href="#" onClick={(e)=>{e.preventDefault();setView('res')}}>Reservations</a>
+                  <a href="#" onClick={(e)=>{e.preventDefault();setView('employees')}}>Employees</a>
+                </nav>
+              </div>
+              <div style={{color:'#94a3b8'}}>Local demo • data stored in localStorage</div>
+            </header>
+            <div className="container">
+              {view==='dashboard' && <div>
+                <div className="card"><h3>Dashboard</h3><p><strong>&lt;THIS IS THE MANAGER DEMO, HOW CAN I HELP YOU?&gt;</strong></p></div>
+                <div style={{marginTop:8}}>
+                  <button style={{background:'#ef4444'}} onClick={()=>setView('employees')}>View Employees</button>
+                </div>
+              </div>} 
+              {view==='menu' && <Menu />}
+              {view==='orders' && <Orders />}
+              {view==='res' && <Reservations />}
+              {view==='employees' && <Employees />}
+            </div>
+
+            { (showWelcome || fireworksRunning) && <div className={"welcome-overlay"}>
+              <Fireworks running={fireworksRunning} />
+              <div className={showWelcome?"welcome-card":"welcome-card hidden"}>
+                <h1>Welcome!</h1>
+                <small>to the Restaurant Manager</small>
+
+                <div className="welcome-social" style={{marginTop:8}}>
+                  <a href="https://instagram.com/yourhandle" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
+                    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" strokeWidth="1.2" fill="none"/><path d="M12 7.2a4.8 4.8 0 100 9.6 4.8 4.8 0 000-9.6z" stroke="currentColor" strokeWidth="1.2" fill="none"/><circle cx="17.6" cy="6.4" r="0.6" fill="currentColor"/></svg>
+                  </a>
+                  <a href="https://twitter.com/yourhandle" target="_blank" rel="noopener noreferrer" aria-label="Twitter">
+                    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M22 5.92c-.63.28-1.3.48-2 .57.73-.44 1.28-1.14 1.54-1.98-.68.4-1.44.69-2.25.84A3.5 3.5 0 0016.4 4c-1.93 0-3.5 1.67-3.5 3.73 0 .29.04.57.09.84-2.9-.15-5.47-1.6-7.19-3.8-.3.53-.47 1.14-.47 1.79 0 1.23.6 2.32 1.5 2.96-.56-.02-1.08-.17-1.54-.42v.04c0 1.72 1.24 3.15 2.88 3.48-.5.14-1.02.2-1.56.2-.38 0-.75-.04-1.12-.11.75 2.33 2.92 4.02 5.49 4.07A7.18 7.18 0 012 19.54a10.15 10.15 0 005.5 1.63c6.6 0 10.21-5.7 10.21-10.64v-.48c.7-.5 1.3-1.13 1.78-1.84-.64.29-1.33.49-2.03.58z" fill="currentColor"/></svg>
+                  </a>
+                  <a href="https://youtube.com/yourchannel" target="_blank" rel="noopener noreferrer" aria-label="YouTube">
+                    <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path d="M23.5 6.2a3 3 0 00-2.1-2.1C19.6 3.4 12 3.4 12 3.4s-7.6 0-9.4.7A3 3 0 00.5 6.2 31.3 31.3 0 000 12a31.3 31.3 0 00.5 5.8 3 3 0 002.1 2.1c1.8.7 9.4.7 9.4.7s7.6 0 9.4-.7a3 3 0 002.1-2.1A31.3 31.3 0 0024 12a31.3 31.3 0 00-.5-5.8zM9.8 15.4V8.6l6.2 3.4-6.2 3.4z"/></svg>
+                  </a>
+                </div>
+
+                <div className="welcome-location" style={{marginTop:10}}>
+                  📍 <span>kg27 Restaurant , kigali</span> — <a href="https://www.google.com/maps/search/?api=1&query=123+Restaurant+St+City" target="_blank" rel="noopener noreferrer" style={{color:'#fff',textDecoration:'underline'}}>View on map</a>
+                </div>
+
+                <div style={{marginTop:12}}><button onClick={()=>{setShowWelcome(false); setTimeout(()=>setFireworksRunning(false),1500)}}>Enter</button></div>
+              </div>
+            </div>}
+
+            { showManager && <div className="welcome-overlay">   
+              <<div className="manager-card"> <img src={managerImg} alt="Manager" /> <h2>Alex Morgan</h2> <p style={{color:'#9ca3af',marginTop:6}}>Hello! I'm the manager. Welcome to our restaurant — let's get started.</p> <div style={{marginTop:12}}><button onClick={()=>setShowManager(false)}>Continue</button>
+                </div>
+      </div> </div>} { showPresident && <div className="president-badge" role="status" aria-live="polite" onClick={()=>setShowPresident(false)}> <strong>President: Jhon Laurent</strong> </div>} </div> ) } ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+      const [dishImage, setDishImage] = useState(
+  "https://images.unsplash.com/photo-1604908554166-7f1c65f9a6e6?auto=format&fit=crop&w=600&q=80"
+);
+{view ==='dashboard' &&(
+  <div>
+    <div className="card" style={{textAlignL:"center"}}
+    <h3>Dashboard</h3>
+    {/*plate*/}
+    <img 
+    src={dishImage||
+      "https://images.unsplash.com/photo-1600891964599-f61ba0e24092?auto=format&fit=crop&w=600&q=80"
+    }
+)
+
+}
+
+      </script> 
+       </body>
+               </html>
